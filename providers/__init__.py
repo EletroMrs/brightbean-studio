@@ -44,6 +44,13 @@ PROVIDER_REGISTRY: dict[str, type[SocialProvider]] = {
     "devto": DevtoProvider,
 }
 
+# Accounts bound to a Composio connected account publish through it, reusing the
+# authorisations Lumio already holds. Opt-in per deployment and per account: a
+# platform stays native unless COMPOSIO_API_KEY is set.
+from .composio_bridge import apply_bridge as _apply_composio_bridge  # noqa: E402
+
+_apply_composio_bridge(PROVIDER_REGISTRY)
+
 # Characters a platform escapes in the caption it publishes. Each one costs two
 # characters on the wire, so a limit has to be counted against the escaped text
 # rather than the text the user typed.
