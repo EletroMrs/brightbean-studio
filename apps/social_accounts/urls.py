@@ -17,6 +17,11 @@ urlpatterns = [
         name="connect",
     ),
     path(
+        "<uuid:workspace_id>/connect/composio/",
+        views.connect_composio,
+        name="connect_composio",
+    ),
+    path(
         "<uuid:workspace_id>/connect/bluesky/",
         views.connect_bluesky,
         name="connect_bluesky",

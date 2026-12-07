@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block page_title %}Connect via Lumio{% endblock %}
+{% block content %}
+<div class="max-w-3xl">
+    <div class="mb-8">
+        <a href="{% url 'social_accounts:list' workspace_id=workspace_id %}" class="inline-flex items-center gap-1.5 text-sm text-stone-500 hover:text-stone-700 transition-colors mb-4">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            Back to Social Accounts
+        </a>
+        <h2 class="text-xl font-semibold text-stone-900">Connect via Lumio</h2>
+        <p class="text-sm text-stone-500 mt-1">These Instagram authorisations already exist in the Lumio Composio project. Pick one to publish from this workspace.</p>
+    </div>
+
+    <div class="bg-white rounded-xl border border-stone-200 divide-y divide-stone-100">
+        {% for account in accounts %}
+        <form method="post" class="flex items-center justify-between gap-4 px-5 py-4">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="use">
+            <input type="hidden" name="connected_account_id" value="{{ account.id }}">
+            <div class="min-w-0">
+                <p class="text-sm font-semibold text-stone-900">{{ account.user_id }}</p>
+                <p class="text-xs text-stone-500">{{ account.id }} &middot; {{ account.status }}</p>
+            </div>
+            {% if account.status == "ACTIVE" %}
+            <button type="submit" class="flex-shrink-0 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800">Use this connection</button>
+            {% else %}
+            <span class="text-xs font-medium text-amber-600">Reconnect in Lumio first</span>
+            {% endif %}
+        </form>
+        {% empty %}
+        <p class="px-5 py-6 text-sm text-stone-500">No Instagram connection found in Composio.</p>
+        {% endfor %}
+    </div>
+
+    <form method="post" class="mt-6">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="link">
+        <input type="hidden" name="toolkit" value="instagram">
+        <button type="submit" class="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50">Create a new Instagram authorisation link</button>
+    </form>
+</div>
+{% endblock %}

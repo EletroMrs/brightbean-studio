@@ -50,6 +50,13 @@ def _get_visible_platform_choices():
     return PlatformVisibility.visible_choices()
 
 
+def _composio_enabled():
+    """Whether the Lumio Composio bridge is available on this deployment."""
+    from providers import composio_bridge
+
+    return composio_bridge.enabled()
+
+
 def _get_configured_platforms(org_id):
     """Return set of platform names that have credentials configured."""
     from providers import PROVIDER_REGISTRY
@@ -218,6 +225,7 @@ def connect_platform(request, workspace_id):
                 "workspace_id": workspace_id,
                 "platform_choices": visible_platform_choices,
                 "configured_platforms": configured_platforms,
+                "composio_enabled": _composio_enabled(),
             },
         )
 
@@ -545,6 +553,122 @@ def select_account(request):
         messages.success(request, f"Connected: {names}")
 
     return redirect("calendar:calendar", workspace_id=workspace_id)
+
+
+# ------------------------------------------------------------------
+# Composio Connect (reuse the Lumio connections, no platform OAuth here)
+# ------------------------------------------------------------------
+
+
+COMPOSIO_TOOLKITS = {
+    "instagram": "COMPOSIO_INSTAGRAM_AUTH_CONFIG_ID",
+    "facebook": "COMPOSIO_FACEBOOK_AUTH_CONFIG_ID",
+    "youtube": "COMPOSIO_YOUTUBE_AUTH_CONFIG_ID",
+    "tiktok": "COMPOSIO_TIKTOK_AUTH_CONFIG_ID",
+}
+
+
+@login_required
+@require_permission("manage_social_accounts")
+def connect_composio(request, workspace_id):
+    """Bind a workspace account to a Composio connection held by Lumio.
+
+    GET lists the connections this Composio project already has; POST with
+    ``action=use`` binds one to a BrightBean account and ``action=link`` prints
+    a fresh composio.dev authorisation link for a new one.
+    """
+    from providers import composio_bridge as bridge
+    from apps.workspaces.models import Workspace
+
+    if not bridge.enabled():
+        messages.error(request, "Composio is not configured on this deployment.")
+        return redirect("social_accounts:connect", workspace_id=workspace_id)
+
+    workspace = get_object_or_404(
+        Workspace, id=workspace_id, organization=request.org
+    )
+
+    if request.method == "POST" and request.POST.get("action") == "link":
+        toolkit = request.POST.get("toolkit", "instagram")
+        auth_config = bridge._setting(COMPOSIO_TOOLKITS[toolkit])
+        user_id = f"{bridge.user_prefix()}-{request.user.username.lower()}"
+        try:
+            result = bridge.start_connection(toolkit, user_id, auth_config)
+        except Exception:
+            logger.exception("Composio link failed")
+            messages.error(request, "Composio did not return an authorisation link.")
+        else:
+            messages.info(request, f"Authorization link ({toolkit}): {result.get('redirect_url','')}")
+        return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+
+    if request.method == "POST" and request.POST.get("action") == "use":
+        connected_id = request.POST.get("connected_account_id", "").strip()
+        selected = next(
+            (item for item in bridge.list_connected_accounts() if item.get("id") == connected_id),
+            None,
+        )
+        if selected is None:
+            messages.error(request, "That Composio connection was not found.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+        toolkit = (selected.get("toolkit") or {}).get("slug", "")
+        if toolkit != "instagram":
+            messages.error(request, "Only Instagram connections can be bound right now.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+        try:
+            profile = bridge.execute_tool(
+                "INSTAGRAM_GET_USER_INFO",
+                selected["user_id"],
+                selected["id"],
+                {
+                    "ig_user_id": "me",
+                    "fields": "id,username,profile_picture_url,followers_count",
+                },
+            )
+        except Exception:
+            logger.exception("Composio profile lookup failed")
+            messages.error(request, "Composio did not return the Instagram profile.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+
+        platform_id = str(profile.get("id") or profile.get("user_id") or "")
+        if not platform_id:
+            messages.error(request, "The Instagram profile has no id.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+
+        bindings = bridge.build_binding(
+            connected_account_id=selected["id"],
+            user_id=selected["user_id"],
+            platform_id=platform_id,
+            toolkit=toolkit,
+        )
+        SocialAccount.objects.update_or_create(
+            workspace=workspace,
+            platform=PlatformCredential.Platform.INSTAGRAM,
+            account_platform_id=platform_id,
+            defaults={
+                "account_name": profile.get("username") or selected.get("user_id", ""),
+                "account_handle": profile.get("username", ""),
+                "avatar_url": profile.get("profile_picture_url") or "",
+                "follower_count": int(profile.get("followers_count") or 0),
+                "oauth_access_token": bindings,
+                "connection_status": SocialAccount.ConnectionStatus.CONNECTED,
+                "last_error": "",
+            },
+        )
+        messages.success(
+            request, f"Instagram connected via Lumio: @{profile.get('username','')}"
+        )
+        return redirect("social_accounts:list", workspace_id=workspace_id)
+
+    accounts = [
+        item
+        for item in bridge.list_connected_accounts()
+        if (item.get("toolkit") or {}).get("slug") == "instagram"
+    ]
+    return render(
+        request,
+        "social_accounts/composio_connect.html",
+        {"workspace_id": workspace_id, "accounts": accounts},
+    )
 
 
 # ------------------------------------------------------------------
