@@ -59,8 +59,7 @@ def test_image_post_creates_waits_and_publishes(execute_tool):
 
 
 @patch("providers.composio_bridge.execute_tool")
-def test_plain_token_still_uses_native_instagram(execute_tool):
-    provider = ComposioInstagramProvider()
+def test_plain_token_still_uses_native_instagram(execute_tool):    provider = ComposioInstagramProvider()
     content = PublishContent(
         text="Legenda",
         media_urls=["https://example.com/a.jpg"],
@@ -73,3 +72,52 @@ def test_plain_token_still_uses_native_instagram(execute_tool):
         assert provider.publish_post("IGAA123", content) == "native"
     native.assert_called_once()
     execute_tool.assert_not_called()
+
+
+FACEBOOK_BINDING = json.dumps(
+    {
+        "composio_connected_account_id": "ca_fb",
+        "composio_user_id": "lumio-mensagens",
+        "platform_id": "1566675909854260",
+        "toolkit": "facebook",
+    }
+)
+
+
+@patch("providers.composio_bridge.execute_tool")
+def test_facebook_text_post_uses_page(execute_tool):
+    from providers.composio_bridge import ComposioFacebookProvider
+
+    execute_tool.return_value = {"id": "1566675909854260_999"}
+    provider = ComposioFacebookProvider()
+    content = PublishContent(text="Ola", post_type=PostType.TEXT)
+
+    result = provider.publish_post(FACEBOOK_BINDING, content)
+
+    assert result.platform_post_id == "1566675909854260_999"
+    assert result.url == "https://www.facebook.com/1566675909854260_999"
+    slug = execute_tool.call_args.args[0]
+    assert slug == "FACEBOOK_CREATE_POST"
+    arguments = execute_tool.call_args.args[3]
+    assert arguments == {"page_id": "1566675909854260", "message": "Ola"}
+
+
+@patch("providers.composio_bridge.execute_tool")
+def test_facebook_photo_post_sends_url(execute_tool):
+    from providers.composio_bridge import ComposioFacebookProvider
+
+    execute_tool.return_value = {"id": "1_2"}
+    provider = ComposioFacebookProvider()
+    content = PublishContent(
+        text="Foto",
+        media_urls=["https://example.com/a.jpg"],
+        post_type=PostType.IMAGE,
+    )
+
+    provider.publish_post(FACEBOOK_BINDING, content)
+
+    slug = execute_tool.call_args.args[0]
+    assert slug == "FACEBOOK_CREATE_PHOTO_POST"
+    arguments = execute_tool.call_args.args[3]
+    assert arguments["url"] == "https://example.com/a.jpg"
+    assert arguments["message"] == "Foto"

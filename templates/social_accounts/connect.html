@@ -16,8 +16,8 @@
     {% if composio_enabled %}
     <div class="mb-6 rounded-xl border border-stone-200 bg-white p-5">
         <h3 class="text-sm font-semibold text-stone-900">Connect via Lumio (Composio)</h3>
-        <p class="text-xs text-stone-500 mt-1">Reuse the Instagram authorisation that already works in Lumio.</p>
-        <a href="{% url 'social_accounts:connect_composio' workspace_id=workspace_id %}" class="mt-3 inline-flex rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800">Instagram via Lumio</a>
+        <p class="text-xs text-stone-500 mt-1">Reuse the Instagram and Facebook authorisations that already work in Lumio.</p>
+        <a href="{% url 'social_accounts:connect_composio' workspace_id=workspace_id %}" class="mt-3 inline-flex rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800">Instagram and Facebook via Lumio</a>
     </div>
     {% endif %}
 

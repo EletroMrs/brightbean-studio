@@ -19,7 +19,7 @@
             <input type="hidden" name="connected_account_id" value="{{ account.id }}">
             <div class="min-w-0">
                 <p class="text-sm font-semibold text-stone-900">{{ account.user_id }}</p>
-                <p class="text-xs text-stone-500">{{ account.id }} &middot; {{ account.status }}</p>
+                <p class="text-xs text-stone-500">{{ account.toolkit.slug }} &middot; {{ account.id }} &middot; {{ account.status }}</p>
             </div>
             {% if account.status == "ACTIVE" %}
             <button type="submit" class="flex-shrink-0 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800">Use this connection</button>

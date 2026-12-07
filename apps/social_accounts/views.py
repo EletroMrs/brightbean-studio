@@ -568,6 +568,30 @@ COMPOSIO_TOOLKITS = {
 }
 
 
+def _bind_composio_page(workspace, connection, page):
+    """Store a Facebook Page binding on the workspace."""
+    from providers import composio_bridge as bridge
+
+    binding = bridge.build_binding(
+        connected_account_id=connection["id"],
+        user_id=connection["user_id"],
+        platform_id=str(page["id"]),
+        toolkit="facebook",
+    )
+    SocialAccount.objects.update_or_create(
+        workspace=workspace,
+        platform=PlatformCredential.Platform.FACEBOOK,
+        account_platform_id=str(page["id"]),
+        defaults={
+            "account_name": page["name"],
+            "account_handle": "",
+            "oauth_access_token": binding,
+            "connection_status": SocialAccount.ConnectionStatus.CONNECTED,
+            "last_error": "",
+        },
+    )
+
+
 @login_required
 @require_permission("manage_social_accounts")
 def connect_composio(request, workspace_id):
@@ -611,8 +635,31 @@ def connect_composio(request, workspace_id):
             messages.error(request, "That Composio connection was not found.")
             return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
         toolkit = (selected.get("toolkit") or {}).get("slug", "")
+        if toolkit == "facebook":
+            try:
+                payload = bridge.execute_tool(
+                    "FACEBOOK_GET_USER_PAGES", selected["user_id"], selected["id"], {}
+                )
+            except Exception:
+                logger.exception("Composio Facebook pages lookup failed")
+                messages.error(request, "Composio did not return the Facebook Pages.")
+                return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+            pages = payload.get("data") if isinstance(payload.get("data"), list) else payload.get("pages") or []
+            pages = [page for page in pages if page.get("id") and page.get("name")]
+            if not pages:
+                messages.error(request, "This connection has no Facebook Page available.")
+                return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+            if len(pages) == 1:
+                _bind_composio_page(workspace, selected, pages[0])
+                messages.success(request, f"Facebook connected via Lumio: {pages[0]['name']}")
+                return redirect("social_accounts:list", workspace_id=workspace_id)
+            return render(
+                request,
+                "social_accounts/composio_pages.html",
+                {"workspace_id": workspace_id, "pages": pages, "connection": selected},
+            )
         if toolkit != "instagram":
-            messages.error(request, "Only Instagram connections can be bound right now.")
+            messages.error(request, "Only Instagram and Facebook connections can be bound right now.")
             return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
         try:
             profile = bridge.execute_tool(
@@ -659,10 +706,24 @@ def connect_composio(request, workspace_id):
         )
         return redirect("social_accounts:list", workspace_id=workspace_id)
 
+    if request.method == "POST" and request.POST.get("action") == "bind_page":
+        connected_id = request.POST.get("connected_account_id", "").strip()
+        selected = next(
+            (item for item in bridge.list_connected_accounts() if item.get("id") == connected_id),
+            None,
+        )
+        page = {"id": request.POST.get("page_id", "").strip(), "name": request.POST.get("page_name", "").strip()}
+        if selected is None or not page["id"] or not page["name"]:
+            messages.error(request, "Choose a Facebook Page to connect.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+        _bind_composio_page(workspace, selected, page)
+        messages.success(request, f"Facebook connected via Lumio: {page['name']}")
+        return redirect("social_accounts:list", workspace_id=workspace_id)
+
     accounts = [
         item
         for item in bridge.list_connected_accounts()
-        if (item.get("toolkit") or {}).get("slug") == "instagram"
+        if (item.get("toolkit") or {}).get("slug") in ("instagram", "facebook")
     ]
     return render(
         request,

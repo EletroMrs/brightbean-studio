@@ -24,6 +24,7 @@ import httpx
 from django.conf import settings
 
 from .exceptions import PublishError
+from .facebook import FacebookProvider
 from .instagram import InstagramProvider
 from .types import PostType, PublishContent, PublishResult
 
@@ -282,8 +283,70 @@ class ComposioInstagramProvider(InstagramProvider):
         return PublishResult(platform_post_id=media_id, url=None)
 
 
+class ComposioFacebookProvider(FacebookProvider):
+    """Facebook provider that publishes through a Composio connected account."""
+
+    def publish_post(self, access_token: str, content: PublishContent) -> PublishResult:
+        binding = parse_binding(access_token)
+        if not binding:
+            return super().publish_post(access_token, content)
+
+        page_id = str(binding.get("platform_id") or "")
+        if not page_id:
+            raise PublishError(
+                "The Composio binding for this account has no Facebook Page id",
+                platform=self.platform_name,
+                retryable=False,
+            )
+
+        try:
+            if content.media_urls:
+                arguments: dict[str, Any] = {
+                    "page_id": page_id,
+                    "url": content.media_urls[0],
+                }
+                if content.text:
+                    arguments["message"] = content.text
+                data = execute_tool(
+                    "FACEBOOK_CREATE_PHOTO_POST",
+                    str(binding["composio_user_id"]),
+                    str(binding["composio_connected_account_id"]),
+                    arguments,
+                )
+            else:
+                arguments = {"page_id": page_id, "message": content.text or ""}
+                if content.link_url:
+                    arguments["link"] = content.link_url
+                data = execute_tool(
+                    "FACEBOOK_CREATE_POST",
+                    str(binding["composio_user_id"]),
+                    str(binding["composio_connected_account_id"]),
+                    arguments,
+                )
+        except ComposioUnavailable as exc:
+            logger.warning("Composio Facebook publish failed: %s", exc)
+            raise PublishError(
+                f"The Composio bridge could not publish to Facebook: {exc}",
+                platform=self.platform_name,
+                retryable=True,
+            ) from exc
+
+        post_id = str(data.get("id") or data.get("post_id") or "")
+        if not post_id:
+            raise PublishError(
+                "Facebook did not return a post id",
+                platform=self.platform_name,
+                retryable=True,
+            )
+        return PublishResult(
+            platform_post_id=post_id,
+            url=f"https://www.facebook.com/{post_id}",
+        )
+
+
 def apply_bridge(registry: dict) -> None:
     """Point the platforms that have a bridge at their Composio provider."""
     if not enabled():
         return
     registry["instagram"] = ComposioInstagramProvider
+    registry["facebook"] = ComposioFacebookProvider
