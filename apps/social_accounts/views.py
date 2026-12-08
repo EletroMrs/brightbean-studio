@@ -757,6 +757,36 @@ def connect_composio(request, workspace_id):
         )
         return redirect("social_accounts:list", workspace_id=workspace_id)
 
+    if request.method == "POST" and request.POST.get("action") == "use_zernio":
+        from providers import zernio_bridge
+
+        zernio_id = request.POST.get("zernio_account_id", "").strip()
+        item = next((a for a in zernio_bridge.accounts() if a.get("_id") == zernio_id), None)
+        if item is None:
+            messages.error(request, "That Zernio account was not found.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+        platform = str(item.get("platform") or "")
+        platform_id = str(item.get("platformUserId") or zernio_id)
+        binding = zernio_bridge.build_binding(
+            zernio_account_id=zernio_id, platform_id=platform_id, toolkit=platform
+        )
+        SocialAccount.objects.update_or_create(
+            workspace=workspace,
+            platform=platform,
+            account_platform_id=platform_id,
+            defaults={
+                "account_name": item.get("username") or platform,
+                "account_handle": item.get("username") or "",
+                "oauth_access_token": binding,
+                "connection_status": SocialAccount.ConnectionStatus.CONNECTED,
+                "last_error": "",
+            },
+        )
+        messages.success(
+            request, f"{platform.title()} connected via Zernio: {item.get('username','')}"
+        )
+        return redirect("social_accounts:list", workspace_id=workspace_id)
+
     if request.method == "POST" and request.POST.get("action") == "bind_youtube":
         connected_id = request.POST.get("connected_account_id", "").strip()
         selected = next(
@@ -791,10 +821,13 @@ def connect_composio(request, workspace_id):
         for item in bridge.list_connected_accounts()
         if (item.get("toolkit") or {}).get("slug") in ("instagram", "facebook", "youtube")
     ]
+    from providers import zernio_bridge
+
+    zernio_accounts = zernio_bridge.accounts() if zernio_bridge.enabled() else []
     return render(
         request,
         "social_accounts/composio_connect.html",
-        {"workspace_id": workspace_id, "accounts": accounts},
+        {"workspace_id": workspace_id, "accounts": accounts, "zernio_accounts": zernio_accounts},
     )
 
 

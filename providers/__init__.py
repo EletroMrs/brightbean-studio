@@ -51,6 +51,10 @@ from .composio_bridge import apply_bridge as _apply_composio_bridge  # noqa: E40
 
 _apply_composio_bridge(PROVIDER_REGISTRY)
 
+from .zernio_bridge import apply_bridge as _apply_zernio_bridge  # noqa: E402
+
+_apply_zernio_bridge(PROVIDER_REGISTRY)
+
 # Characters a platform escapes in the caption it publishes. Each one costs two
 # characters on the wire, so a limit has to be counted against the escaped text
 # rather than the text the user typed.
