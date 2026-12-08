@@ -568,6 +568,30 @@ COMPOSIO_TOOLKITS = {
 }
 
 
+def _bind_composio_channel(workspace, connection, channel_id: str, name: str):
+    """Store a YouTube channel binding on the workspace."""
+    from providers import composio_bridge as bridge
+
+    binding = bridge.build_binding(
+        connected_account_id=connection["id"],
+        user_id=connection["user_id"],
+        platform_id=str(channel_id),
+        toolkit="youtube",
+    )
+    SocialAccount.objects.update_or_create(
+        workspace=workspace,
+        platform=PlatformCredential.Platform.YOUTUBE,
+        account_platform_id=str(channel_id),
+        defaults={
+            "account_name": name,
+            "account_handle": "",
+            "oauth_access_token": binding,
+            "connection_status": SocialAccount.ConnectionStatus.CONNECTED,
+            "last_error": "",
+        },
+    )
+
+
 def _bind_composio_page(workspace, connection, page):
     """Store a Facebook Page binding on the workspace."""
     from providers import composio_bridge as bridge
@@ -635,6 +659,33 @@ def connect_composio(request, workspace_id):
             messages.error(request, "That Composio connection was not found.")
             return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
         toolkit = (selected.get("toolkit") or {}).get("slug", "")
+        if toolkit == "youtube":
+            channel = None
+            try:
+                payload = bridge.execute_tool(
+                    "YOUTUBE_GET_CHANNEL_STATISTICS",
+                    selected["user_id"],
+                    selected["id"],
+                    {"id": "mine", "part": "snippet"},
+                )
+                items = payload.get("items") if isinstance(payload.get("items"), list) else payload.get("data") or []
+                if isinstance(items, list) and items:
+                    first = items[0]
+                    channel = {
+                        "id": first.get("id", ""),
+                        "name": (first.get("snippet") or {}).get("title", ""),
+                    }
+            except Exception:
+                logger.exception("Composio YouTube channel lookup failed")
+            if channel and channel.get("id"):
+                _bind_composio_channel(workspace, selected, channel["id"], channel["name"] or "YouTube")
+                messages.success(request, f"YouTube connected via Lumio: {channel['name']}")
+                return redirect("social_accounts:list", workspace_id=workspace_id)
+            return render(
+                request,
+                "social_accounts/composio_youtube.html",
+                {"workspace_id": workspace_id, "connection": selected},
+            )
         if toolkit == "facebook":
             try:
                 payload = bridge.execute_tool(
@@ -706,6 +757,21 @@ def connect_composio(request, workspace_id):
         )
         return redirect("social_accounts:list", workspace_id=workspace_id)
 
+    if request.method == "POST" and request.POST.get("action") == "bind_youtube":
+        connected_id = request.POST.get("connected_account_id", "").strip()
+        selected = next(
+            (item for item in bridge.list_connected_accounts() if item.get("id") == connected_id),
+            None,
+        )
+        channel_id = request.POST.get("channel_id", "").strip()
+        channel_name = request.POST.get("channel_name", "").strip() or "YouTube"
+        if selected is None or not channel_id:
+            messages.error(request, "Enter the YouTube channel id to connect.")
+            return redirect("social_accounts:connect_composio", workspace_id=workspace_id)
+        _bind_composio_channel(workspace, selected, channel_id, channel_name)
+        messages.success(request, f"YouTube connected via Lumio: {channel_name}")
+        return redirect("social_accounts:list", workspace_id=workspace_id)
+
     if request.method == "POST" and request.POST.get("action") == "bind_page":
         connected_id = request.POST.get("connected_account_id", "").strip()
         selected = next(
@@ -723,7 +789,7 @@ def connect_composio(request, workspace_id):
     accounts = [
         item
         for item in bridge.list_connected_accounts()
-        if (item.get("toolkit") or {}).get("slug") in ("instagram", "facebook")
+        if (item.get("toolkit") or {}).get("slug") in ("instagram", "facebook", "youtube")
     ]
     return render(
         request,

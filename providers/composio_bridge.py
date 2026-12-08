@@ -27,6 +27,7 @@ from .exceptions import PublishError
 from .facebook import FacebookProvider
 from .instagram import InstagramProvider
 from .types import PostType, PublishContent, PublishResult
+from .youtube import YouTubeProvider
 
 logger = logging.getLogger(__name__)
 
@@ -344,9 +345,109 @@ class ComposioFacebookProvider(FacebookProvider):
         )
 
 
+def stage_file(toolkit: str, tool_slug: str, filename: str, mimetype: str, data: bytes) -> str:
+    """Upload a file to Composio's staging area and return its key."""
+    import hashlib
+
+    md5 = hashlib.md5(data).hexdigest()
+    staged = _request(
+        "POST",
+        "/v3.1/files/upload/request",
+        {
+            "toolkit_slug": toolkit,
+            "tool_slug": tool_slug,
+            "filename": filename,
+            "mimetype": mimetype,
+            "md5": md5,
+        },
+    )
+    url = staged.get("new_presigned_url") or staged.get("newPresignedUrl")
+    key = str(staged.get("key") or "")
+    if not url or not key:
+        raise ComposioUnavailable("Composio did not return an upload target")
+    try:
+        response = httpx.put(
+            url,
+            content=data,
+            headers={"Content-Type": mimetype},
+            timeout=180.0,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:  # pragma: no cover - network failure path
+        raise ComposioUnavailable(f"Upload to Composio failed: {exc}") from exc
+    if response.status_code >= 400:
+        raise ComposioUnavailable(f"Composio rejected the upload: {response.status_code}")
+    return key
+
+
+class ComposioYouTubeProvider(YouTubeProvider):
+    """YouTube provider that uploads through a Composio connected account."""
+
+    def publish_post(self, access_token: str, content: PublishContent) -> PublishResult:
+        import os
+
+        binding = parse_binding(access_token)
+        if not binding:
+            return super().publish_post(access_token, content)
+
+        if not content.media_urls and not content.media_files:
+            raise PublishError(
+                "YouTube needs a video file",
+                platform=self.platform_name,
+                retryable=False,
+            )
+
+        local_path = content.media_files[0] if content.media_files else ""
+        try:
+            if local_path and os.path.exists(local_path):
+                with open(local_path, "rb") as handle:
+                    data = handle.read()
+                filename = os.path.basename(local_path)
+            else:
+                media = httpx.get(content.media_urls[0], timeout=120.0, follow_redirects=True)
+                media.raise_for_status()
+                data = media.content
+                filename = "video.mp4"
+
+            key = stage_file("youtube", "YOUTUBE_UPLOAD_VIDEO", filename, "video/mp4", data)
+            result = execute_tool(
+                "YOUTUBE_UPLOAD_VIDEO",
+                str(binding["composio_user_id"]),
+                str(binding["composio_connected_account_id"]),
+                {
+                    "title": content.title or "Video",
+                    "description": content.text or "",
+                    "tags": [],
+                    "categoryId": "22",
+                    "privacyStatus": "public",
+                    "videoFilePath": key,
+                },
+            )
+        except ComposioUnavailable as exc:
+            logger.warning("Composio YouTube publish failed: %s", exc)
+            raise PublishError(
+                f"The Composio bridge could not publish to YouTube: {exc}",
+                platform=self.platform_name,
+                retryable=True,
+            ) from exc
+
+        video_id = str(result.get("id") or (result.get("video") or {}).get("id") or "")
+        if not video_id:
+            raise PublishError(
+                "YouTube did not return a video id",
+                platform=self.platform_name,
+                retryable=True,
+            )
+        return PublishResult(
+            platform_post_id=video_id,
+            url=f"https://youtu.be/{video_id}",
+        )
+
+
 def apply_bridge(registry: dict) -> None:
     """Point the platforms that have a bridge at their Composio provider."""
     if not enabled():
         return
     registry["instagram"] = ComposioInstagramProvider
     registry["facebook"] = ComposioFacebookProvider
+    registry["youtube"] = ComposioYouTubeProvider
