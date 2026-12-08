@@ -48,10 +48,10 @@
             <form method="post" class="flex items-center justify-between gap-4 px-5 py-4">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="use_zernio">
-                <input type="hidden" name="zernio_account_id" value="{{ account._id }}">
+                <input type="hidden" name="zernio_account_id" value="{{ account.id }}">
                 <div class="min-w-0">
                     <p class="text-sm font-semibold text-stone-900">{{ account.username }}</p>
-                    <p class="text-xs text-stone-500">{{ account.platform }} &middot; {{ account._id }}</p>
+                    <p class="text-xs text-stone-500">{{ account.platform }} &middot; {{ account.id }}</p>
                 </div>
                 <button type="submit" class="flex-shrink-0 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800">Use this connection</button>
             </form>

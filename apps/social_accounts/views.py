@@ -823,7 +823,19 @@ def connect_composio(request, workspace_id):
     ]
     from providers import zernio_bridge
 
-    zernio_accounts = zernio_bridge.accounts() if zernio_bridge.enabled() else []
+    zernio_accounts = []
+    if zernio_bridge.enabled():
+        try:
+            zernio_accounts = [
+                {
+                    "id": item.get("_id", ""),
+                    "platform": item.get("platform", ""),
+                    "username": item.get("username", ""),
+                }
+                for item in zernio_bridge.accounts()
+            ]
+        except Exception:
+            logger.exception("Zernio account listing failed")
     return render(
         request,
         "social_accounts/composio_connect.html",
